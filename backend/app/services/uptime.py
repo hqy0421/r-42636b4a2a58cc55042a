@@ -2,6 +2,12 @@
 
 Nothing here is estimated. If a monitor has only two hours of history, the
 30-day window says so rather than quietly reporting 100%.
+
+Checks recorded during a planned maintenance window are kept in the database —
+they are still evidence — but they are excluded from availability figures:
+expected-in-maintenance failures must neither lower the uptime percentage nor
+count as lucky successes in its denominator. The raw response-time chart and
+the check history still show them.
 """
 
 from __future__ import annotations
@@ -12,7 +18,15 @@ from typing import Any
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.models import CheckOutcome, Incident, IncidentStatus, Monitor, MonitorCheck
+from app.models import (
+    CheckOutcome,
+    Incident,
+    IncidentStatus,
+    MaintenanceWindow,
+    Monitor,
+    MonitorCheck,
+)
+from app.services import maintenance as maintenance_service
 
 WINDOWS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
@@ -23,10 +37,68 @@ def _aware(value: datetime | None) -> datetime | None:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def _clipped_windows(
+    db: Session, monitor_ids: list[int], since: datetime, until: datetime
+) -> list[tuple[int, datetime, datetime]]:
+    """Maintenance intervals clipped to the query range, as (monitor, start, end)."""
+    rows = db.execute(
+        select(MaintenanceWindow).where(
+            MaintenanceWindow.monitor_id.in_(monitor_ids or [-1]),
+            MaintenanceWindow.starts_at < until,
+            MaintenanceWindow.ends_at > since,
+        )
+    ).scalars().all()
+    clipped: list[tuple[int, datetime, datetime]] = []
+    for row in rows:
+        start = max(since, _aware(row.starts_at) or since)
+        end = min(until, _aware(row.ends_at) or until)
+        if start < end:
+            clipped.append((row.monitor_id, start, end))
+    return clipped
+
+
+def _excluded_counts(
+    db: Session,
+    monitor_ids: list[int],
+    since: datetime,
+    until: datetime,
+) -> tuple[int, int]:
+    """Checks inside maintenance windows: ``(total, down)``.
+
+    Windows of one monitor never overlap (creation rejects it), so per-window
+    counts can be summed without double counting.
+    """
+    excluded_total = 0
+    excluded_down = 0
+    for monitor_id, start, end in _clipped_windows(db, monitor_ids, since, until):
+        total, down = db.execute(
+            select(
+                func.count(),
+                func.coalesce(
+                    func.sum(case((MonitorCheck.outcome == CheckOutcome.DOWN.value, 1), else_=0)),
+                    0,
+                ),
+            ).where(
+                MonitorCheck.monitor_id == monitor_id,
+                MonitorCheck.checked_at >= start,
+                MonitorCheck.checked_at < end,
+            )
+        ).one()
+        excluded_total += int(total or 0)
+        excluded_down += int(down or 0)
+    return excluded_total, excluded_down
+
+
 def uptime(db: Session, monitor_id: int, window: str = "24h") -> dict[str, Any]:
-    """Share of checks that passed, plus the period actually covered."""
+    """Share of checks that passed, plus the period actually covered.
+
+    Maintenance-window samples are removed from both numerator and denominator;
+    ``maintenance_checks`` reports how many samples were removed, so the figure
+    never hides what it did.
+    """
     span = WINDOWS.get(window, WINDOWS["24h"])
-    since = datetime.now(timezone.utc) - span
+    now = datetime.now(timezone.utc)
+    since = now - span
 
     total, passed, first_at = db.execute(
         select(
@@ -36,8 +108,19 @@ def uptime(db: Session, monitor_id: int, window: str = "24h") -> dict[str, Any]:
         ).where(MonitorCheck.monitor_id == monitor_id, MonitorCheck.checked_at >= since)
     ).one()
 
-    if not total:
-        return {"window": window, "checks": 0, "uptime": None, "covers_from": None, "partial": True}
+    excluded_total, excluded_down = _excluded_counts(db, [monitor_id], since, now)
+    effective_total = int(total or 0) - excluded_total
+    effective_passed = int(passed or 0) - (excluded_total - excluded_down)
+
+    if not total or effective_total <= 0:
+        return {
+            "window": window,
+            "checks": effective_total,
+            "uptime": None,
+            "covers_from": None,
+            "partial": True,
+            "maintenance_checks": excluded_total,
+        }
 
     earliest = _aware(first_at)
     # "Partial" means the data does not span the whole window — the UI says so
@@ -46,15 +129,21 @@ def uptime(db: Session, monitor_id: int, window: str = "24h") -> dict[str, Any]:
 
     return {
         "window": window,
-        "checks": total,
-        "uptime": round(int(passed or 0) / total * 100, 3),
+        "checks": effective_total,
+        "uptime": round(effective_passed / effective_total * 100, 3),
         "covers_from": earliest.isoformat() if earliest else None,
         "partial": partial,
+        "maintenance_checks": excluded_total,
     }
 
 
 def response_series(db: Session, monitor_id: int, hours: int = 24, buckets: int = 48) -> list[dict]:
-    """Average response time per bucket, for the detail chart."""
+    """Average response time per bucket, for the detail chart.
+
+    Deliberately raw: the chart and the check history show every recorded
+    probe, including those made during maintenance. Availability figures are
+    what exclude maintenance, not the evidence itself.
+    """
     now = datetime.now(timezone.utc)
     since = now - timedelta(hours=hours)
     rows = db.execute(
@@ -132,13 +221,24 @@ def dashboard(db: Session, user_id: int) -> dict[str, Any]:
     ).scalar_one()
 
     ids = [monitor.id for monitor in monitors]
-    since = datetime.now(timezone.utc) - timedelta(hours=24)
+    now = datetime.now(timezone.utc)
+    since = now - timedelta(hours=24)
     total, passed = db.execute(
         select(
             func.count(),
             func.sum(case((MonitorCheck.outcome != CheckOutcome.DOWN.value, 1), else_=0)),
         ).where(MonitorCheck.monitor_id.in_(ids), MonitorCheck.checked_at >= since)
     ).one() if ids else (0, 0)
+
+    # Availability excludes maintenance-window probes; the raw check count does
+    # not, because those checks really ran and are stored.
+    excluded_total, excluded_down = _excluded_counts(db, ids, since, now) if ids else (0, 0)
+    effective_total = int(total or 0) - excluded_total
+    effective_passed = int(passed or 0) - (excluded_total - excluded_down)
+
+    maintenance_monitors = {
+        window.monitor_id for window in maintenance_service.active_windows(db, ids, at=now)
+    }
 
     return {
         "monitors": len(monitors),
@@ -147,8 +247,9 @@ def dashboard(db: Session, user_id: int) -> dict[str, Any]:
         "down": by_status.get("down", 0),
         "paused": by_status.get("paused", 0),
         "pending": by_status.get("pending", 0),
+        "maintenance": len(maintenance_monitors),
         "open_incidents": open_incidents,
         "checks_24h": total or 0,
-        "uptime_24h": round(int(passed or 0) / total * 100, 3) if total else None,
+        "uptime_24h": round(effective_passed / effective_total * 100, 3) if effective_total else None,
         "avg_response_ms": average_response_ms(db, ids),
     }

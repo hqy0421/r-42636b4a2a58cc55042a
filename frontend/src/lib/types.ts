@@ -8,7 +8,30 @@ export interface User {
   created_at: string;
 }
 
-export type MonitorState = "operational" | "degraded" | "down" | "paused" | "pending";
+export type MonitorState =
+  | "operational"
+  | "degraded"
+  | "down"
+  | "paused"
+  | "pending"
+  | "maintenance";
+
+export interface ActiveMaintenance {
+  id: number;
+  reason: string;
+  starts_at: string;
+  ends_at: string;
+}
+
+export interface MaintenanceWindow {
+  id: number;
+  monitor_id: number;
+  reason: string;
+  starts_at: string;
+  ends_at: string;
+  created_at: string;
+  active: boolean;
+}
 
 export interface Monitor {
   id: number;
@@ -32,6 +55,8 @@ export interface Monitor {
   uptime_24h: number | null;
   sparkline: (number | null)[];
   open_incident_id: number | null;
+  under_maintenance: boolean;
+  active_maintenance: ActiveMaintenance | null;
 }
 
 export interface UptimeWindow {
@@ -40,6 +65,7 @@ export interface UptimeWindow {
   uptime: number | null;
   covers_from: string | null;
   partial: boolean;
+  maintenance_checks: number;
 }
 
 export interface MonitorDetail extends Monitor {
@@ -101,6 +127,7 @@ export interface ManualCheckResult {
   error: string | null;
   monitor_status: MonitorState;
   checked_at: string;
+  suppressed: boolean;
 }
 
 export interface Channel {
@@ -130,13 +157,20 @@ export interface PublicStatusPage {
   slug: string;
   title: string;
   description: string | null;
-  overall: "operational" | "degraded" | "major_outage" | "unknown";
+  overall:
+    | "operational"
+    | "degraded"
+    | "major_outage"
+    | "under_maintenance"
+    | "unknown";
   services: {
     name: string;
     status: MonitorState;
     uptime_24h: number | null;
     uptime_30d: number | null;
     last_checked_at: string | null;
+    under_maintenance: boolean;
+    maintenance_reason: string | null;
   }[];
   incidents: {
     id: number;
@@ -158,6 +192,7 @@ export interface Dashboard {
   down: number;
   paused: number;
   pending: number;
+  maintenance: number;
   open_incidents: number;
   checks_24h: number;
   uptime_24h: number | null;

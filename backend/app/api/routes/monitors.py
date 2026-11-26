@@ -13,6 +13,7 @@ from app.core.net import UnsafeTargetError, validate_target
 from app.db.base import utcnow
 from app.db.session import get_db
 from app.models import Incident, IncidentStatus, Monitor, MonitorCheck, MonitorStatus, User
+from app.schemas.common import utc_iso
 from app.schemas.monitor import MonitorCreate, MonitorDetail, MonitorOut, MonitorUpdate
 from app.schemas.monitoring import (
     CheckOut,
@@ -21,6 +22,7 @@ from app.schemas.monitoring import (
     IncidentPage,
     ManualCheckResult,
 )
+from app.services import maintenance as maintenance_service
 from app.services import scheduler as scheduler_service
 from app.services import uptime as uptime_service
 
@@ -42,13 +44,32 @@ def to_out(db: Session, monitor: Monitor, model=MonitorOut, **extra) -> MonitorO
             Incident.monitor_id == monitor.id, Incident.status == IncidentStatus.OPEN
         )
     ).scalar_one_or_none()
+    active = maintenance_service.active_windows(db, [monitor.id])
+    active_maintenance = (
+        {
+            "id": active[0].id,
+            "reason": active[0].reason,
+            "starts_at": utc_iso(active[0].starts_at),
+            "ends_at": utc_iso(active[0].ends_at),
+        }
+        if active
+        else None
+    )
     return model(
         **MonitorOut.model_validate(monitor).model_dump(
-            exclude={"uptime_24h", "sparkline", "open_incident_id"}
+            exclude={
+                "uptime_24h",
+                "sparkline",
+                "open_incident_id",
+                "under_maintenance",
+                "active_maintenance",
+            }
         ),
         uptime_24h=uptime_service.uptime(db, monitor.id, "24h")["uptime"],
         sparkline=uptime_service.sparkline(db, monitor.id),
         open_incident_id=open_incident,
+        under_maintenance=bool(active),
+        active_maintenance=active_maintenance,
         **extra,
     )
 
@@ -161,7 +182,7 @@ async def run_check_now(
     monitor: Monitor = Depends(get_owned_monitor), db: Session = Depends(get_db)
 ) -> ManualCheckResult:
     """A real check against the real target — the same engine the scheduler uses."""
-    check, _ = await scheduler_service.run_manual_check(db, monitor)
+    check, transition = await scheduler_service.run_manual_check(db, monitor)
     db.refresh(monitor)
     return ManualCheckResult(
         outcome=check.outcome,
@@ -170,6 +191,7 @@ async def run_check_now(
         error=check.error,
         monitor_status=monitor.status,
         checked_at=check.checked_at,
+        suppressed=transition.suppressed,
     )
 
 

@@ -6,10 +6,11 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, utcnow
+from app.db.types import UTCDateTime
 
 if TYPE_CHECKING:
     from app.models.monitor import Monitor
@@ -43,7 +44,7 @@ class MonitorCheck(Base):
     manual: Mapped[bool] = mapped_column(Boolean, default=False)
 
     checked_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, index=True
+        UTCDateTime, default=utcnow, index=True
     )
 
     monitor: Mapped["Monitor"] = relationship(back_populates="checks")

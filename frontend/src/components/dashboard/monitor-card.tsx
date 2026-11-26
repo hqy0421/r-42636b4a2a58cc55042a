@@ -31,6 +31,7 @@ export function MonitorCard({ monitor, onChanged }: { monitor: Monitor; onChange
         error: error instanceof Error ? error.message : String(error),
         monitor_status: monitor.status,
         checked_at: new Date().toISOString(),
+        suppressed: false,
       });
     } finally {
       setChecking(false);
@@ -45,8 +46,21 @@ export function MonitorCard({ monitor, onChanged }: { monitor: Monitor; onChange
             <Link href={`/monitors/${monitor.id}`} className="truncate text-sm font-medium hover:underline">
               {monitor.name}
             </Link>
-            <StatusBadge status={monitor.status} live={monitor.enabled && monitor.status === "operational"} />
+            <StatusBadge
+              status={monitor.under_maintenance ? "maintenance" : monitor.status}
+              live={
+                monitor.enabled &&
+                monitor.status === "operational" &&
+                !monitor.under_maintenance
+              }
+            />
           </div>
+          {monitor.under_maintenance && monitor.active_maintenance ? (
+            <p className="mt-1 text-[11px] text-[var(--color-maintenance)]">
+              Maintenance: {monitor.active_maintenance.reason} · until{" "}
+              {relativeTime(monitor.active_maintenance.ends_at)}
+            </p>
+          ) : null}
           <p className="mt-1 truncate font-mono text-[11px] text-[var(--color-ink-subtle)]">
             {monitor.method} {monitor.url}
           </p>

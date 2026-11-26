@@ -12,6 +12,13 @@ The rules, in full:
   downtime.
 
 Thresholds are why a single dropped packet does not page anyone at 3am.
+
+**Planned maintenance.** A check whose time falls inside a maintenance window
+is still stored, but the rules above do not run on it: the failure counter, the
+monitor status and the incident set are all left untouched. Expected wobbles
+therefore open no incidents and send no alerts, a success inside the window
+cannot close an incident that opened before it started, and the checks after
+the window resolve things on real outside-the-window evidence.
 """
 
 from __future__ import annotations
@@ -25,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.db.base import utcnow
 from app.models import Incident, IncidentStatus, Monitor, MonitorCheck, MonitorStatus
+from app.services import maintenance as maintenance_service
 from app.services.checker import CheckResult
 
 logger = logging.getLogger("pulsewatch.incidents")
@@ -41,6 +49,9 @@ class Transition:
     new_status: str
     incident_opened: Incident | None = None
     incident_resolved: Incident | None = None
+    # True when the check landed inside a maintenance window: it is stored,
+    # but nothing was opened, resolved or alerted on.
+    suppressed: bool = False
 
 
 def open_incident_reason(result: CheckResult) -> str:
@@ -75,6 +86,22 @@ def record_check(
     transition = Transition(
         monitor_id=monitor.id, previous_status=previous_status, new_status=previous_status
     )
+
+    if maintenance_service.is_under_maintenance(db, monitor.id, at=now):
+        # The check is evidence and stays on record, but expected-in-maintenance
+        # results must not move the state machine: no counter changes, no new
+        # incident, no resolution of an incident opened before the window, and
+        # therefore nothing for the scheduler to alert on.
+        transition.suppressed = True
+        db.commit()
+        db.refresh(check)
+        logger.info(
+            "Check for monitor %s suppressed by an active maintenance window (outcome=%s)",
+            monitor.id,
+            result.outcome,
+        )
+        return check, transition
+
     open_incident = _open_incident(db, monitor)
 
     if result.ok:

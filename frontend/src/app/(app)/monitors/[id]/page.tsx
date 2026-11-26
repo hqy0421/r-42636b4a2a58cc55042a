@@ -8,6 +8,7 @@ import { useAsync } from "@/hooks/use-async";
 import { PageHeader } from "@/components/dashboard/shell";
 import { ResponseChart, Sparkline } from "@/components/dashboard/charts";
 import { IncidentTimeline } from "@/components/dashboard/incident-timeline";
+import { MaintenancePanel } from "@/components/dashboard/maintenance-panel";
 import {
   Button,
   Card,
@@ -28,6 +29,11 @@ export default function MonitorDetailPage({ params }: { params: Promise<{ id: st
   const monitor = useAsync(() => api.monitor(monitorId), `monitor:${monitorId}`, 15_000);
   const checks = useAsync(() => api.checks(monitorId, 25), `checks:${monitorId}`, 15_000);
   const incidents = useAsync(() => api.monitorIncidents(monitorId, 10), `incidents:${monitorId}`);
+  const maintenance = useAsync(
+    () => api.maintenanceWindows(monitorId),
+    `maintenance:${monitorId}`,
+    15_000,
+  );
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +44,13 @@ export default function MonitorDetailPage({ params }: { params: Promise<{ id: st
   if (!monitor.data) return null;
 
   const detail = monitor.data;
+
+  // A probe taken inside a scheduled window is still a real check, but its
+  // outcome never moved the incident engine — label it as such in the history.
+  const inMaintenance = (checkedAt: string) =>
+    (maintenance.data ?? []).some(
+      (window) => checkedAt >= window.starts_at && checkedAt < window.ends_at,
+    );
 
   const act = async (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -59,14 +72,21 @@ export default function MonitorDetailPage({ params }: { params: Promise<{ id: st
     setLastRun("Checking…");
     try {
       const result = await api.runCheck(monitorId);
-      setLastRun(
-        result.error
-          ? `${result.outcome.toUpperCase()} — ${result.error}`
-          : `${result.status_code} OK · ${formatMs(result.response_ms)}`,
-      );
+      if (result.suppressed) {
+        setLastRun(
+          `Recorded during maintenance — ${result.outcome.toUpperCase()}, no incident opened`,
+        );
+      } else {
+        setLastRun(
+          result.error
+            ? `${result.outcome.toUpperCase()} — ${result.error}`
+            : `${result.status_code} OK · ${formatMs(result.response_ms)}`,
+        );
+      }
       monitor.reload();
       checks.reload();
       incidents.reload();
+      maintenance.reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setLastRun(null);
@@ -116,10 +136,22 @@ export default function MonitorDetailPage({ params }: { params: Promise<{ id: st
       ) : null}
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <StatusBadge status={detail.status} live={detail.enabled && detail.status === "operational"} />
+        <StatusBadge
+          status={detail.under_maintenance ? "maintenance" : detail.status}
+          live={
+            detail.enabled &&
+            detail.status === "operational" &&
+            !detail.under_maintenance
+          }
+        />
         <span className="text-xs text-[var(--color-ink-muted)]">
           checked {relativeTime(detail.last_checked_at)} · next {relativeTime(detail.next_check_at)}
         </span>
+        {detail.under_maintenance && detail.active_maintenance ? (
+          <span className="text-xs text-[var(--color-maintenance)]">
+            planned work until {absoluteTime(detail.active_maintenance.ends_at)}
+          </span>
+        ) : null}
         {lastRun ? (
           <span aria-live="polite" className="font-mono text-[11px] text-[var(--color-ink)]">
             {lastRun}
@@ -137,7 +169,11 @@ export default function MonitorDetailPage({ params }: { params: Promise<{ id: st
               </p>
               <p className="mt-1 font-mono text-xl tabular-nums">{formatUptime(value?.uptime)}</p>
               <p className="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
-                {value?.checks ?? 0} checks{value?.partial ? " · partial window" : ""}
+                {value?.checks ?? 0} checks
+                {value?.partial ? " · partial window" : ""}
+                {value?.maintenance_checks
+                  ? ` · ${value.maintenance_checks} excluded as maintenance`
+                  : ""}
               </p>
             </div>
           );
@@ -178,6 +214,11 @@ export default function MonitorDetailPage({ params }: { params: Promise<{ id: st
                       <td className="px-5 py-2 font-mono text-[11px] text-[var(--color-ink-muted)]" title={absoluteTime(check.checked_at)}>
                         {clockTime(check.checked_at)}
                         {check.manual ? <span className="ml-1.5 text-[var(--color-ink-subtle)]">manual</span> : null}
+                        {inMaintenance(check.checked_at) ? (
+                          <span className="ml-1.5" style={{ color: "var(--color-maintenance)" }}>
+                            maintenance
+                          </span>
+                        ) : null}
                       </td>
                       <td className="px-5 py-2">
                         <StatusBadge status={check.outcome === "up" ? "operational" : check.outcome === "degraded" ? "degraded" : "down"} />
@@ -216,6 +257,21 @@ export default function MonitorDetailPage({ params }: { params: Promise<{ id: st
           </CardBody>
         </Card>
       </div>
+
+      <Card className="mt-4">
+        <CardHeader
+          title="Planned maintenance"
+          description="Checks keep running and stay on record; during a window failures open no incidents and availability excludes those samples."
+        />
+        <MaintenancePanel
+          monitor={detail}
+          windows={maintenance.data ?? []}
+          reload={() => {
+            maintenance.reload();
+            monitor.reload();
+          }}
+        />
+      </Card>
 
       <Card className="mt-4">
         <CardHeader title="Incidents" description={`${incidents.data?.total ?? 0} recorded for this monitor`} />

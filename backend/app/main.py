@@ -16,7 +16,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.routes import auth, channels, demo, incidents, monitors, status_pages, system
+from app.api.routes import (
+    auth,
+    channels,
+    demo,
+    incidents,
+    maintenance,
+    monitors,
+    status_pages,
+    system,
+)
 from app.core.config import settings
 from app.core.errors import install_error_handlers
 from app.db.session import init_db
@@ -73,7 +82,7 @@ app.add_middleware(
 install_error_handlers(app)
 
 for router in (
-    system.router, auth.router, monitors.router, incidents.router,
+    system.router, auth.router, maintenance.router, monitors.router, incidents.router,
     channels.router, status_pages.router, demo.router,
 ):
     app.include_router(router)

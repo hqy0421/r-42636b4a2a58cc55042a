@@ -71,6 +71,9 @@ class ManualCheckResult(BaseModel):
     error: str | None
     monitor_status: str
     checked_at: datetime
+    # True when a maintenance window swallowed this check: stored, but it did
+    # not open or resolve anything.
+    suppressed: bool = False
 
     @field_serializer("checked_at")
     def _as_utc(self, value: datetime) -> str | None:
@@ -154,6 +157,10 @@ class PublicService(BaseModel):
     uptime_24h: float | None
     uptime_30d: float | None
     last_checked_at: datetime | None
+    # A planned window is not an outage: the visitor is told the service is
+    # under maintenance rather than seeing its raw failing checks.
+    under_maintenance: bool = False
+    maintenance_reason: str | None = None
 
     @field_serializer("last_checked_at")
     def _as_utc(self, value: datetime | None) -> str | None:
@@ -202,6 +209,7 @@ class DashboardOut(BaseModel):
     down: int
     paused: int
     pending: int
+    maintenance: int = 0
     open_incidents: int
     checks_24h: int
     uptime_24h: float | None

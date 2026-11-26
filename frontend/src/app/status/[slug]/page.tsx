@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { AlertTriangle, CheckCircle2, MinusCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, MinusCircle, Wrench } from "lucide-react";
 import { fetchPublicStatus } from "@/lib/api";
 import { AutoRefresh } from "@/components/status/auto-refresh";
 import { IncidentTimeline } from "@/components/dashboard/incident-timeline";
 import { StatusDot } from "@/components/ui";
-import { absoluteTime, formatDuration, formatUptime, relativeTime, STATUS_LABELS } from "@/lib/utils";
+import { absoluteTime, formatDuration, formatUptime, relativeTime, STATUS_COLORS, STATUS_LABELS } from "@/lib/utils";
 
 /** Rendered on the server on every request: a status page must never serve a
  *  cached "all good" while something is on fire. */
@@ -32,6 +32,13 @@ const OVERALL = {
     color: "var(--color-down)",
     border: "#4a2630",
     background: "#1c1014",
+  },
+  under_maintenance: {
+    title: "Planned maintenance in progress",
+    icon: Wrench,
+    color: "var(--color-maintenance)",
+    border: "#33345f",
+    background: "#15152b",
   },
   unknown: {
     title: "Status unknown",
@@ -101,25 +108,34 @@ export default async function StatusPage({ params }: { params: Promise<{ slug: s
                 No services are listed on this page yet.
               </p>
             ) : null}
-            {page.services.map((service) => (
-              <div
-                key={service.name}
-                className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] px-5 py-3.5 last:border-0"
-              >
-                <StatusDot status={service.status} live={service.status === "operational"} />
-                <span className="min-w-0 flex-1 truncate text-sm font-medium">{service.name}</span>
-                <span className="text-xs" style={{ color: `var(--color-${service.status === "operational" ? "up" : service.status === "degraded" ? "degraded" : service.status === "down" ? "down" : "paused"})` }}>
-                  {STATUS_LABELS[service.status] ?? service.status}
-                </span>
-                <span className="hidden font-mono text-[11px] text-[var(--color-ink-subtle)] sm:block">
-                  {formatUptime(service.uptime_30d)} · 30d
-                </span>
-              </div>
-            ))}
+            {page.services.map((service) => {
+              const color = STATUS_COLORS[service.status] ?? STATUS_COLORS.pending;
+              return (
+                <div
+                  key={service.name}
+                  className="flex flex-wrap items-center gap-3 border-b border-[var(--color-border)] px-5 py-3.5 last:border-0"
+                >
+                  <StatusDot status={service.status} live={false} />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{service.name}</span>
+                  {service.under_maintenance && service.maintenance_reason ? (
+                    <span className="hidden truncate text-xs text-[var(--color-ink-muted)] md:block">
+                      {service.maintenance_reason}
+                    </span>
+                  ) : null}
+                  <span className="text-xs" style={{ color }}>
+                    {STATUS_LABELS[service.status] ?? service.status}
+                  </span>
+                  <span className="hidden font-mono text-[11px] text-[var(--color-ink-subtle)] sm:block">
+                    {formatUptime(service.uptime_30d)} · 30d
+                  </span>
+                </div>
+              );
+            })}
           </div>
           <p className="mt-2 text-[11px] text-[var(--color-ink-subtle)]">
             Uptime is calculated from recorded checks. A short history reports the period it
-            actually covers rather than a rounded 100%.
+            actually covers rather than a rounded 100%, and checks during planned maintenance are
+            excluded from the figure.
           </p>
         </section>
 

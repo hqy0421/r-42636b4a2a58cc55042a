@@ -63,6 +63,7 @@ export const STATUS_LABELS: Record<string, string> = {
   down: "Down",
   paused: "Paused",
   pending: "Pending",
+  maintenance: "Under maintenance",
 };
 
 export const STATUS_COLORS: Record<string, string> = {
@@ -71,4 +72,5 @@ export const STATUS_COLORS: Record<string, string> = {
   down: "var(--color-down)",
   paused: "var(--color-paused)",
   pending: "var(--color-ink-subtle)",
+  maintenance: "var(--color-maintenance)",
 };

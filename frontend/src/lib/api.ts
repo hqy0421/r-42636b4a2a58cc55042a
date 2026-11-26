@@ -13,6 +13,7 @@ import type {
   Dashboard,
   Incident,
   IncidentPage,
+  MaintenanceWindow,
   ManualCheckResult,
   Monitor,
   MonitorDetail,
@@ -104,6 +105,28 @@ export const api = {
   incidents: (params: { limit?: number; offset?: number; status?: string } = {}) =>
     request<IncidentPage>(`/api/incidents${query(params)}`),
   incident: (id: number) => request<Incident>(`/api/incidents/${id}`),
+
+  maintenanceWindows: (monitorId: number) =>
+    request<MaintenanceWindow[]>(`/api/monitors/${monitorId}/maintenance`),
+  createMaintenance: (
+    monitorId: number,
+    body: { reason: string; starts_at: string; ends_at: string },
+  ) =>
+    request<MaintenanceWindow>(`/api/monitors/${monitorId}/maintenance`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  updateMaintenance: (
+    monitorId: number,
+    windowId: number,
+    body: Partial<{ reason: string; starts_at: string; ends_at: string }>,
+  ) =>
+    request<MaintenanceWindow>(
+      `/api/monitors/${monitorId}/maintenance/${windowId}`,
+      { method: "PATCH", body: JSON.stringify(body) },
+    ),
+  deleteMaintenance: (monitorId: number, windowId: number) =>
+    request<void>(`/api/monitors/${monitorId}/maintenance/${windowId}`, { method: "DELETE" }),
 
   channels: () => request<Channel[]>("/api/channels"),
   channelTypes: () =>

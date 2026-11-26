@@ -11,10 +11,11 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import JSON, Boolean, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, utcnow
+from app.db.types import UTCDateTime
 
 if TYPE_CHECKING:
     from app.models.incident import Incident
@@ -54,9 +55,9 @@ class Monitor(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(16), default=MonitorStatus.PENDING, index=True)
 
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
-    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    last_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     next_check_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, index=True
+        UTCDateTime, default=utcnow, index=True
     )
     last_response_ms: Mapped[int | None] = mapped_column(Integer, default=None)
     last_error: Mapped[str | None] = mapped_column(String(255), default=None)

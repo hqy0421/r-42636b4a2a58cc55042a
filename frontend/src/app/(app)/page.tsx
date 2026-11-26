@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, Gauge, Plus, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Gauge, Plus, ShieldCheck, Wrench } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAsync } from "@/hooks/use-async";
 import { PageHeader } from "@/components/dashboard/shell";
@@ -22,7 +22,6 @@ export default function OverviewPage() {
   const incidents = useAsync(() => api.incidents({ status: "open", limit: 5 }), "open-incidents", POLL_MS);
 
   const summary = dashboard.data;
-  const allGood = summary ? summary.open_incidents === 0 && summary.down === 0 : false;
 
   return (
     <>
@@ -43,22 +42,37 @@ export default function OverviewPage() {
         <div
           className={cn(
             "mb-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border px-5 py-4",
-            allGood
-              ? "border-[#1f5241] bg-[#0c1f18]"
-              : "border-[#4a2630] bg-[#1c1014]",
+            summary.down > 0 || summary.open_incidents > 0
+              ? "border-[#4a2630] bg-[#1c1014]"
+              : summary.maintenance > 0
+                ? "border-[#33345f] bg-[#15152b]"
+                : "border-[#1f5241] bg-[#0c1f18]",
           )}
         >
           <div className="flex items-center gap-3">
-            {allGood ? (
-              <ShieldCheck className="h-5 w-5 text-[var(--color-up)]" aria-hidden />
-            ) : (
+            {summary.down > 0 || summary.open_incidents > 0 ? (
               <AlertTriangle className="h-5 w-5 text-[var(--color-down)]" aria-hidden />
+            ) : summary.maintenance > 0 ? (
+              <Wrench className="h-5 w-5 text-[var(--color-maintenance)]" aria-hidden />
+            ) : (
+              <ShieldCheck className="h-5 w-5 text-[var(--color-up)]" aria-hidden />
             )}
             <div>
-              <p className={cn("text-sm font-semibold", allGood ? "text-[var(--color-up)]" : "text-[var(--color-down)]")}>
-                {allGood
-                  ? "All systems operational"
-                  : `${summary.open_incidents} active incident${summary.open_incidents === 1 ? "" : "s"}`}
+              <p
+                className={cn(
+                  "text-sm font-semibold",
+                  summary.down > 0 || summary.open_incidents > 0
+                    ? "text-[var(--color-down)]"
+                    : summary.maintenance > 0
+                      ? "text-[var(--color-maintenance)]"
+                      : "text-[var(--color-up)]",
+                )}
+              >
+                {summary.down > 0 || summary.open_incidents > 0
+                  ? `${summary.open_incidents} active incident${summary.open_incidents === 1 ? "" : "s"}`
+                  : summary.maintenance > 0
+                    ? `${summary.maintenance} service${summary.maintenance === 1 ? "" : "s"} under maintenance`
+                    : "All systems operational"}
               </p>
               <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">
                 {summary.monitors} monitors · {summary.checks_24h.toLocaleString("en-US")} checks in the
@@ -70,6 +84,11 @@ export default function OverviewPage() {
             <span className="flex items-center gap-1.5">
               <StatusDot status="operational" /> {summary.operational} operational
             </span>
+            {summary.maintenance > 0 ? (
+              <span className="flex items-center gap-1.5">
+                <StatusDot status="maintenance" /> {summary.maintenance} maintenance
+              </span>
+            ) : null}
             <span className="flex items-center gap-1.5">
               <StatusDot status="degraded" /> {summary.degraded} degraded
             </span>

@@ -71,6 +71,10 @@ SSRF guard on a service whose whole job is making requests on someone else's beh
 - **Incidents** — opened after N consecutive failures, extended rather than duplicated,
   resolved automatically on recovery with the downtime recorded and a timeline of what
   happened.
+- **Planned maintenance** — windows with explicit start and end times. Checks keep running
+  and stay on record, but failures inside a window open no incidents and send no alerts, a
+  success inside one cannot close an incident that opened earlier, the public page shows
+  "under maintenance" instead of an outage, and those samples leave the uptime denominator.
 - **Alerts** — Discord webhooks, Telegram bots and generic JSON webhooks, sent on down and on
   recovery. Credentials are encrypted at rest and masked in the UI.
 - **Uptime** — 24 h / 7 d / 30 d windows computed from stored checks, which say when the
@@ -180,6 +184,43 @@ start, resolution, duration, and a bounded timeline:
 
 ---
 
+## Planned maintenance
+
+A maintenance window has an explicit start and end and belongs to one monitor. It is
+scheduled work, not a pause: the scheduler keeps probing on the normal interval and every
+result is stored. What changes is what the engine *does* with a check whose time falls
+inside a window:
+
+| Situation | Normal rules | Inside a maintenance window |
+|---|---|---|
+| failing check | counter +1, may open an incident | stored; counter, status and incidents untouched |
+| passing check | resets the counter, resolves an open incident | stored; nothing is reset or resolved |
+| alerts | down / recovery notifications | none |
+| uptime figures | every check counts | window samples excluded from numerator and denominator |
+| public status page | shows the monitor's real state | shows **Under maintenance**, never an outage |
+
+Four consequences follow directly from "store the check, ignore it in the state machine":
+
+1. **Expected wobbles never page anyone.** Failures inside a window cannot reach the
+   threshold, so no incident opens and no down alert is sent.
+2. **An incident opened before the window survives it.** Neither in-window failures
+   (which would extend it) nor in-window successes (which would close it) touch the
+   incident. It stays open until a check *outside* every window recovers.
+3. **Recovery is judged on real evidence.** After the end time, checks are processed by the
+   normal rules again; the first outside-the-window success resolves the waiting incident
+   and records the downtime.
+4. **Availability never counts expected downtime.** Window samples leave both the numerator
+   and the denominator of every uptime window; each figure reports how many samples were
+   excluded (`maintenance_checks`). The raw check history and response-time chart still show
+   the probes, so nothing is hidden.
+
+"Under maintenance" is derived from the window rows rather than stored on the monitor, so a
+window ends itself when its end time passes — there is no job that has to remember to clear
+a flag. Overlapping windows for one monitor are rejected at the API; windows of different
+monitors are independent.
+
+---
+
 ## Alerts
 
 ```
@@ -212,8 +253,10 @@ sending them — used by the test suite and handy for demos.
 
 `/status/{slug}` is public and server-rendered on every request, so it can never serve a
 cached "all good" during an outage. It shows the overall state, each selected service with
-its 30-day uptime, and incidents from the last 14 days with their timelines. The page
-refreshes itself every 60 seconds.
+its 30-day uptime, and incidents from the last 14 days with their timelines. A service with
+an active maintenance window is shown as **Under maintenance** (with the window's reason)
+rather than as an outage, and the page's overall state is `under_maintenance` while any
+service is in one. The page refreshes itself every 60 seconds.
 
 The public API behind it (`GET /api/status/{slug}`) returns service names, states, uptime and
 incidents — **no URLs, no configuration, no owner**. A status page says what is up, not how
@@ -279,13 +322,17 @@ on their own. The public status page is at <http://localhost:3000/status/acme>.
 make test
 ```
 
-32 tests. Checks are routed into the app's own `/demo` endpoints through an ASGI transport,
+54 tests. Checks are routed into the app's own `/demo` endpoints through an ASGI transport,
 so the engine runs against real HTTP responses without touching the network.
 
 - **engine**: healthy, slow (degraded), wrong status, timeout, and a private target refused
   before any request
 - **incidents**: threshold of 1 and 3, one incident across repeated failures, recovery with
   downtime, the failure counter reset
+- **maintenance**: window CRUD and ownership, overlap rejection and half-open bounds,
+  failures stored but suppressed with no incident or alert, in-window success unable to close
+  a pre-existing incident, recovery after the window on outside evidence, and uptime
+  excluding the window's samples — including a full scheduler-tick path
 - **scheduler**: claiming pushes the next check forward, paused monitors are never claimed,
   jitter stays within bounds, a tick runs and records checks, concurrency is bounded without
   dropping work
@@ -341,26 +388,28 @@ This is a portfolio-scale system, and it is honest about where that shows:
 ```
 backend/
   app/
-    api/routes/   auth · monitors · incidents · channels · status_pages · demo · system
+    api/routes/   auth · monitors · maintenance · incidents · channels · status_pages · demo · system
     core/         config · security · errors · net (SSRF guard) · rate_limit
-    db/           engine (WAL for SQLite), session, base
-    models/       User · Monitor · MonitorCheck · Incident · NotificationChannel · StatusPage
+    db/           engine (WAL for SQLite), session, base, types (canonical UTC datetimes)
+    models/       User · Monitor · MonitorCheck · Incident · MaintenanceWindow · NotificationChannel · StatusPage
     schemas/      Pydantic models, including the public status page shape
     services/
       scheduler.py      claim · bounded workers · jitter · lifecycle
       checker.py        one request, classified; never raises
       incidents.py      the state machine
+      maintenance.py    active-window lookups and overlap checks
       notifications.py  Discord · Telegram · webhook, dry-run mode
       uptime.py         windows, series, sparklines, dashboard figures
       http_client.py    the shared AsyncClient
     seed.py       demo account with real history
     cli.py        init-db · prune-checks
-  tests/          32 tests
+  tests/          54 tests
 frontend/
   src/
     app/(app)/    overview · monitors/[id] · incidents · channels · status-pages
     app/status/   the public, server-rendered status page
-    components/   dashboard shell, monitor card, charts (inline SVG), incident timeline
+    components/   dashboard shell, monitor card, charts (inline SVG), incident timeline,
+                  maintenance panel
 docs/screenshots/
 ```
 

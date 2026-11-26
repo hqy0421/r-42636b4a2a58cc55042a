@@ -6,10 +6,11 @@ from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, utcnow
+from app.db.types import UTCDateTime
 
 if TYPE_CHECKING:
     from app.models.monitor import Monitor
@@ -38,9 +39,9 @@ class Incident(Base):
     failure_count: Mapped[int] = mapped_column(Integer, default=0)
 
     started_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, index=True
+        UTCDateTime, default=utcnow, index=True
     )
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=None)
     duration_seconds: Mapped[int | None] = mapped_column(Integer, default=None)
 
     # Append-only trail: detected → failing checks → recovered, plus alert

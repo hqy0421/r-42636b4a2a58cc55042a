@@ -23,6 +23,8 @@
   --color-degraded: #e0a33f;
   --color-down: #ef5a68;
   --color-paused: #6b7385;
+  /* Planned work, not an alarm: calm indigo, never the red used for outages. */
+  --color-maintenance: #8b8cf8;
 
   --font-sans: var(--font-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: var(--font-mono), ui-monospace, "SF Mono", Menlo, monospace;

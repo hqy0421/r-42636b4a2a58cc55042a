@@ -7,6 +7,7 @@
 """
 
 from app.models.incident import Incident, IncidentStatus
+from app.models.maintenance import MaintenanceWindow
 from app.models.monitor import Monitor, MonitorStatus
 from app.models.monitor_check import CheckOutcome, MonitorCheck
 from app.models.notification_channel import ChannelType, NotificationChannel
@@ -18,6 +19,7 @@ __all__ = [
     "CheckOutcome",
     "Incident",
     "IncidentStatus",
+    "MaintenanceWindow",
     "Monitor",
     "MonitorCheck",
     "MonitorStatus",

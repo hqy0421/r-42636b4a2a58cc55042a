@@ -21,6 +21,7 @@ from app.schemas.monitoring import (
     StatusPageOut,
     StatusPageUpdate,
 )
+from app.services import maintenance as maintenance_service
 from app.services import uptime as uptime_service
 
 router = APIRouter(prefix="/api", tags=["status pages"])
@@ -143,19 +144,36 @@ def public_status(
     order = {monitor_id: index for index, monitor_id in enumerate(page.monitor_ids)}
     monitors.sort(key=lambda monitor: order.get(monitor.id, 0))
 
+    now = datetime.now(timezone.utc)
+    active_by_monitor = {
+        window.monitor_id: window
+        for window in maintenance_service.active_windows(db, [monitor.id for monitor in monitors], at=now)
+    }
+
     services = [
         PublicService(
             name=monitor.name,
-            status=monitor.status,
+            # The raw engine state is retained for the owner's dashboard; the
+            # public page shows "maintenance" while a window is active so an
+            # expected wobble is never published as an outage.
+            status="maintenance" if monitor.id in active_by_monitor else monitor.status,
             uptime_24h=uptime_service.uptime(db, monitor.id, "24h")["uptime"],
             uptime_30d=uptime_service.uptime(db, monitor.id, "30d")["uptime"],
             last_checked_at=monitor.last_checked_at,
+            under_maintenance=monitor.id in active_by_monitor,
+            maintenance_reason=(
+                active_by_monitor[monitor.id].reason
+                if monitor.id in active_by_monitor
+                else None
+            ),
         )
         for monitor in monitors
     ]
 
     if any(service.status == MonitorStatus.DOWN for service in services):
         overall = "major_outage"
+    elif any(service.under_maintenance for service in services):
+        overall = "under_maintenance"
     elif any(service.status == MonitorStatus.DEGRADED for service in services):
         overall = "degraded"
     elif services and all(

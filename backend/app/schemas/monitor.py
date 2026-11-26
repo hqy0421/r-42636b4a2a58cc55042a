@@ -89,6 +89,9 @@ class MonitorOut(BaseModel):
     uptime_24h: float | None = None
     sparkline: list[int | None] = []
     open_incident_id: int | None = None
+    # Filled in by the route from active maintenance windows.
+    under_maintenance: bool = False
+    active_maintenance: dict[str, Any] | None = None
 
     @field_serializer("last_checked_at", "next_check_at", "created_at")
     def _as_utc(self, value: datetime | None) -> str | None:
